@@ -77,6 +77,9 @@ export function Dashboard({ data }: { data: Data }) {
             <button className="primary" onClick={() => go({ v: "topic", id: next.id })}>
               {last ? "Continue" : "Start"}: {next.title.slice(0, 42)}
             </button>
+            <button onClick={() => go({ v: "notes" })} title="Review or write concept notes">
+              ✍️ Notes ({Object.values(s.notes).filter((n) => n.trim()).length})
+            </button>
             <button onClick={randomTopic} title="Pick a random unfinished topic">🎲 I'm bored</button>
           </div>
         </div>

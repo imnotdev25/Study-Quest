@@ -16,9 +16,10 @@ import { Notebooks } from "./views/Notebooks";
 import { PlanView, Search, SettingsView } from "./views/Misc";
 import { Diagrams } from "./views/Diagrams";
 import { Videos } from "./views/Videos";
+import { Notes } from "./views/Notes";
 
 export type Route =
-  | { v: "home" } | { v: "topic"; id: string } | { v: "play"; id?: string }
+  | { v: "home" } | { v: "topic"; id: string } | { v: "notes"; id?: string } | { v: "play"; id?: string }
   | { v: "notebooks"; file?: string } | { v: "draw"; id?: string } | { v: "videos" } | { v: "plan" } | { v: "settings" };
 
 function parse(h: string): Route {
@@ -26,6 +27,7 @@ function parse(h: string): Route {
   const arg = rest.length ? decodeURIComponent(rest.join("/")) : undefined;
   switch (v) {
     case "topic": return arg ? { v, id: arg } : { v: "home" };
+    case "notes": return { v, id: arg };
     case "play": return { v, id: arg };
     case "draw": return { v, id: arg };
     case "notebooks": return { v, file: arg };
@@ -38,7 +40,7 @@ export function go(r: Route) {
   location.hash = `#/${r.v}${arg ? "/" + encodeURIComponent(arg) : ""}`;
 }
 
-const STUDY_VIEWS = new Set(["topic", "play", "notebooks", "draw", "videos"]);
+const STUDY_VIEWS = new Set(["topic", "notes", "play", "notebooks", "draw", "videos"]);
 
 /** Counts a minute when the window is visible, you're on a study view, and you touched something in the last 3 min. */
 function useStudyTimer(route: Route, data: Data | null) {
@@ -127,10 +129,11 @@ export default function App() {
   return (
     <div className="app">
       <Sidebar data={data} route={route} onSearch={() => setSearch(true)} />
-      <main className={`main ${route.v === "play" || (route.v === "notebooks" && route.file) || (route.v === "draw" && route.id) ? "full" : ""}`}>
+      <main className={`main ${route.v === "play" || route.v === "notes" || (route.v === "notebooks" && route.file) || (route.v === "draw" && route.id) ? "full" : ""}`}>
         <div className="topdrag" data-tauri-drag-region />
         {route.v === "home" && <Dashboard data={data} />}
         {route.v === "topic" && <TopicView key={route.id} data={data} id={route.id} />}
+        {route.v === "notes" && <Notes data={data} id={route.id} />}
         {route.v === "play" && <Playground key={route.id ?? "first"} data={data} id={route.id} />}
         {route.v === "notebooks" && <Notebooks data={data} file={route.file} />}
         {route.v === "draw" && <Diagrams key={route.id ?? "list"} data={data} id={route.id} />}

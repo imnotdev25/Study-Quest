@@ -42,8 +42,8 @@ export function TopicView({ data, id }: { data: Data; id: string }) {
     body.current.innerHTML = html;
     renderAll(body.current, data.macros);
     if (quiz) makeQuiz(body.current);
-    attachCells(body.current, () => addXP(3, "Ran lesson code"));
-  }, [html, quiz, data.macros]);
+    attachCells(body.current, id, () => addXP(3, "Ran lesson code"));
+  }, [html, quiz, id, data.macros]);
 
   useEffect(() => { if (title.current && t) { title.current.innerHTML = t.titleHtml; renderAll(title.current, data.macros); } }, [t, data.macros]);
 
@@ -52,6 +52,7 @@ export function TopicView({ data, id }: { data: Data; id: string }) {
   const prev = data.order[pos - 1], next = data.order[pos + 1];
   const book = data.books.find((b) => b.id === t.book)!;
   const done = !!s.done[id];
+  const hasNote = !!(s.notes[id]?.trim() || s.links[id]?.trim() || s.muddy[id]?.text?.trim());
   const widgets = widgetsFor(`${t.title} ${t.heads.join(" ")}`);
   const exs = relatedExercises(t, data);
   const related = relatedNotebooks(t, notebooks);
@@ -89,6 +90,9 @@ export function TopicView({ data, id }: { data: Data; id: string }) {
       </div>
 
       <div className="related">
+        <button className="chip" onClick={() => document.getElementById("make-it-stick")?.scrollIntoView({ behavior: "smooth", block: "start" })}>
+          {hasNote ? "✍️ Notes saved" : "✍️ Write notes"}
+        </button>
         {nbs.map((n) => <button key={n.file} className="chip" onClick={() => scrollTo(n.file)}>{n.emoji} Notebook below: {n.title}</button>)}
         {exs.map((e) => <button key={e.id} className="chip" onClick={() => go({ v: "play", id: e.id })}>🧪 Exercise: {e.title}</button>)}
         {t.hasCode && <span className="chip muted">▶ Code in this lesson runs in place</span>}

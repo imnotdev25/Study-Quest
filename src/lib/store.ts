@@ -18,7 +18,9 @@ export type State = {
   sessions: Session[]; plans: Plan[]; today: Today; settings: Settings;
   // active learning, all keyed by topic id
   guesses: Record<string, string>; muddy: Record<string, { text: string; at: number; resolved?: boolean }>;
-  links: Record<string, string>; conf: Record<string, { before?: number; after?: number }>;
+  links: Record<string, string>; linkTargets: Record<string, string>; noteUpdated: Record<string, number>;
+  cellEdits: Record<string, string>;
+  conf: Record<string, { before?: number; after?: number }>;
   awarded: Record<string, number>;
 };
 
@@ -35,7 +37,7 @@ export const dayKey = (d = new Date()) =>
 const fresh = (): State => ({
   v: 1, xp: 0, streak: 0, lastDay: "", days: {}, done: {}, visited: {}, lastByPath: {}, notes: {}, ex: {}, badges: [],
   lastStudyMs: 0, lastTopic: "", firstRun: true, sessions: [], plans: [],
-  guesses: {}, muddy: {}, links: {}, conf: {}, awarded: {},
+  guesses: {}, muddy: {}, links: {}, linkTargets: {}, noteUpdated: {}, cellEdits: {}, conf: {}, awarded: {},
   today: { day: dayKey(), topics: 0, exercises: 0, goalToasted: false },
   settings: { name: "", goalMinutes: 20, nudges: true, intervalMin: 90, quietStart: 23, quietEnd: 8, trollLevel: 1,
               voice: false, calendarAuto: false, calendarName: "Study Quest", python: "", path: "rl",
@@ -50,7 +52,14 @@ function load(): State {
     if (raw) {
       const s = JSON.parse(raw);
       const f = fresh();
-      return { ...f, ...s, settings: { ...f.settings, ...s.settings }, today: { ...f.today, ...s.today } };
+      return {
+        ...f, ...s,
+        linkTargets: { ...f.linkTargets, ...(s.linkTargets ?? {}) },
+        noteUpdated: { ...f.noteUpdated, ...(s.noteUpdated ?? {}) },
+        cellEdits: { ...f.cellEdits, ...(s.cellEdits ?? {}) },
+        settings: { ...f.settings, ...s.settings },
+        today: { ...f.today, ...s.today },
+      };
     }
   } catch { /* corrupted storage: start fresh */ }
   return fresh();

@@ -278,6 +278,7 @@ export function Search({ data, onClose }: { data: Data; onClose: () => void }) {
   const hits = useMemo<Hit[]>(() => {
     const t = q.trim().toLowerCase();
     if (!t) return [];
+    const st = getState();
     const words = t.split(/\s+/);
     const score = (text: string, title: string) => words.every((w) => text.includes(w)) ? (words.every((w) => title.includes(w)) ? 2 : 1) : 0;
     const out: (Hit & { sc: number })[] = [];
@@ -285,6 +286,10 @@ export function Search({ data, onClose }: { data: Data; onClose: () => void }) {
       const tp = data.topics.get(id)!, tl = tp.title.toLowerCase();
       const sc = score(`${tl} ${tp.heads.join(" ").toLowerCase()} ${tp.search}`, tl);
       if (sc) out.push({ sc: sc + 0.5, label: tp.title, sub: `${data.books.find((b) => b.id === tp.book)?.icon} ${tp.part}`, route: { v: "topic", id } });
+      const noteText = `${st.notes[id] ?? ""} ${st.guesses[id] ?? ""} ${st.links[id] ?? ""} ${st.muddy[id]?.text ?? ""}`.toLowerCase();
+      if (noteText.trim() && words.every((w) => noteText.includes(w))) {
+        out.push({ sc: 1.8, label: `✍️ Note: ${tp.title}`, sub: "Your concept notes", route: { v: "notes", id } });
+      }
     }
     for (const e of data.exercises) {
       const sc = score(`${e.title} ${e.track} ${e.prompt}`.toLowerCase(), e.title.toLowerCase());

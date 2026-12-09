@@ -1,6 +1,8 @@
 // Turn every Python block in a lesson into a runnable, editable notebook cell.
 // "Run" executes the cells above first (like a notebook), then shows only this cell's output and plots.
+// Edits are persisted per topic/cell in localStorage so they survive restarts.
 import { rehighlight } from "./render";
+import { getState, setState } from "./store";
 import { call, type RunOutput } from "./tauri";
 import { MOD } from "./platform";
 
@@ -26,14 +28,28 @@ function button(label: string, title: string) {
   return b;
 }
 
-export function attachCells(root: HTMLElement, onFirstRun: () => void) {
+export function attachCells(root: HTMLElement, topicId: string, onFirstRun: () => void) {
   const blocks = Array.from(root.querySelectorAll<HTMLElement>("pre.code.python"));
   const original = blocks.map((b) => b.querySelector("code")?.textContent ?? "");
-  const sources = [...original];
+  const key = (i: number) => `${topicId}:${i}`;
+  const savedEdits = getState().cellEdits ?? {};
+  const sources = original.map((orig, i) => savedEdits[key(i)] ?? orig);
   let ran = false;
+
+  const saveEdit = (i: number, text: string) => {
+    setState((x) => {
+      const next = { ...(x.cellEdits ?? {}) };
+      if (text === original[i]) delete next[key(i)];
+      else next[key(i)] = text;
+      return { ...x, cellEdits: next };
+    });
+  };
 
   blocks.forEach((pre, i) => {
     const code = pre.querySelector("code") as HTMLElement;
+    const isModified = sources[i] !== original[i];
+    if (isModified) rehighlight(code, sources[i]);
+
     const bar = document.createElement("div");
     bar.className = "cell-bar";
     const label = document.createElement("span");
@@ -43,8 +59,12 @@ export function attachCells(root: HTMLElement, onFirstRun: () => void) {
     const alone = button("Run alone", "Run only this cell");
     const edit = button("✏️ Edit", "Edit this cell");
     const reset = button("↺", "Restore the book's code");
-    reset.hidden = true;
-    bar.append(label, run, alone, edit, reset);
+    reset.hidden = !isModified;
+    const editedBadge = document.createElement("span");
+    editedBadge.className = "cell-edited";
+    editedBadge.textContent = "edited";
+    editedBadge.hidden = !isModified;
+    bar.append(label, run, alone, edit, reset, editedBadge);
     pre.before(bar);
 
     const out = document.createElement("div");
@@ -53,15 +73,21 @@ export function attachCells(root: HTMLElement, onFirstRun: () => void) {
     pre.after(out);
 
     let editor: HTMLTextAreaElement | null = null;
+    const syncFlags = () => {
+      const changed = sources[i] !== original[i];
+      reset.hidden = !changed;
+      editedBadge.hidden = !changed;
+    };
     const commit = () => {
       if (!editor) return;
       sources[i] = editor.value;
+      saveEdit(i, sources[i]);
       rehighlight(code, sources[i]);
       editor.remove();
       editor = null;
       pre.hidden = false;
       edit.textContent = "✏️ Edit";
-      reset.hidden = sources[i] === original[i];
+      syncFlags();
     };
 
     const exec = async (cumulative: boolean) => {
@@ -105,9 +131,20 @@ export function attachCells(root: HTMLElement, onFirstRun: () => void) {
       editor.value = sources[i];
       editor.spellcheck = false;
       editor.rows = Math.min(30, sources[i].split("\n").length + 1);
+      editor.oninput = () => {
+        sources[i] = editor!.value;
+        saveEdit(i, sources[i]);
+        syncFlags();
+      };
       editor.onkeydown = (e) => {
         if ((e.metaKey || e.ctrlKey) && e.key === "Enter") { e.preventDefault(); exec(true); }
-        if (e.key === "Tab") { e.preventDefault(); editor!.setRangeText("    ", editor!.selectionStart, editor!.selectionEnd, "end"); }
+        if (e.key === "Tab") {
+          e.preventDefault();
+          editor!.setRangeText("    ", editor!.selectionStart, editor!.selectionEnd, "end");
+          sources[i] = editor!.value;
+          saveEdit(i, sources[i]);
+          syncFlags();
+        }
       };
       pre.hidden = true;
       pre.after(editor);
@@ -117,8 +154,9 @@ export function attachCells(root: HTMLElement, onFirstRun: () => void) {
     reset.onclick = () => {
       if (editor) { editor.remove(); editor = null; pre.hidden = false; edit.textContent = "✏️ Edit"; }
       sources[i] = original[i];
+      saveEdit(i, original[i]);
       rehighlight(code, sources[i]);
-      reset.hidden = true;
+      syncFlags();
     };
   });
   return blocks.length;
