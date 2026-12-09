@@ -1,7 +1,8 @@
 // Shell: hash routing, sidebar, study timer, sync with the Rust side (nudges, tray, Calendar).
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { useData, type Data } from "./lib/data";
+import { initDiskSync, saveDiskNow } from "./lib/diskSync";
 import { addMinute, dayKey, getState, liveStreak, setState, toast, useStore, type State } from "./lib/store";
 import { addCalendarEvent, call, inTauri } from "./lib/tauri";
 import { Toasts } from "./components/Toasts";
@@ -17,9 +18,10 @@ import { PlanView, Search, SettingsView } from "./views/Misc";
 import { Diagrams } from "./views/Diagrams";
 import { Videos } from "./views/Videos";
 import { Notes } from "./views/Notes";
+import { Review } from "./views/Review";
 
 export type Route =
-  | { v: "home" } | { v: "topic"; id: string } | { v: "notes"; id?: string } | { v: "play"; id?: string }
+  | { v: "home" } | { v: "topic"; id: string } | { v: "notes"; id?: string } | { v: "review" } | { v: "play"; id?: string }
   | { v: "notebooks"; file?: string } | { v: "draw"; id?: string } | { v: "videos" } | { v: "plan" } | { v: "settings" };
 
 function parse(h: string): Route {
@@ -28,6 +30,7 @@ function parse(h: string): Route {
   switch (v) {
     case "topic": return arg ? { v, id: arg } : { v: "home" };
     case "notes": return { v, id: arg };
+    case "review": return { v };
     case "play": return { v, id: arg };
     case "draw": return { v, id: arg };
     case "notebooks": return { v, file: arg };
@@ -40,7 +43,7 @@ export function go(r: Route) {
   location.hash = `#/${r.v}${arg ? "/" + encodeURIComponent(arg) : ""}`;
 }
 
-const STUDY_VIEWS = new Set(["topic", "notes", "play", "notebooks", "draw", "videos"]);
+const STUDY_VIEWS = new Set(["topic", "notes", "review", "play", "notebooks", "draw", "videos"]);
 
 /** Counts a minute when the window is visible, you're on a study view, and you touched something in the last 3 min. */
 function useStudyTimer(route: Route, data: Data | null) {
@@ -97,6 +100,27 @@ function useSync(s: State, data: Data | null) {
   }, [s, data]);
 }
 
+/** Restore/merge from ~/.study-quest on startup, then mirror state + Obsidian Markdown notes to disk. */
+function useDiskSync(s: State, data: Data | null) {
+  const ready = useRef(false);
+  useEffect(() => {
+    if (!inTauri() || !data) return;
+    let alive = true;
+    initDiskSync(data).finally(() => { if (alive) ready.current = true; });
+    const flush = () => { if (ready.current) saveDiskNow(getState(), data).catch(() => {}); };
+    const onVis = () => { if (document.visibilityState === "hidden") flush(); };
+    document.addEventListener("visibilitychange", onVis);
+    window.addEventListener("beforeunload", flush);
+    return () => { alive = false; document.removeEventListener("visibilitychange", onVis); window.removeEventListener("beforeunload", flush); };
+  }, [data]);
+
+  useEffect(() => {
+    if (!inTauri() || !data || !ready.current) return;
+    const t = setTimeout(() => { saveDiskNow(s, data).catch(() => {}); }, 700);
+    return () => clearTimeout(t);
+  }, [s, data]);
+}
+
 export default function App() {
   const { data, error } = useData();
   const [route, setRoute] = useState<Route>(() => parse(location.hash));
@@ -104,6 +128,7 @@ export default function App() {
   const s = useStore();
   useStudyTimer(route, data);
   useSync(s, data);
+  useDiskSync(s, data);
   useTheme(s.settings.themeMode, s.settings.accent);
 
   useEffect(() => {
@@ -134,12 +159,13 @@ export default function App() {
         {route.v === "home" && <Dashboard data={data} />}
         {route.v === "topic" && <TopicView key={route.id} data={data} id={route.id} />}
         {route.v === "notes" && <Notes data={data} id={route.id} />}
+        {route.v === "review" && <Review data={data} />}
         {route.v === "play" && <Playground key={route.id ?? "first"} data={data} id={route.id} />}
         {route.v === "notebooks" && <Notebooks data={data} file={route.file} />}
         {route.v === "draw" && <Diagrams key={route.id ?? "list"} data={data} id={route.id} />}
         {route.v === "videos" && <Videos data={data} />}
         {route.v === "plan" && <PlanView data={data} />}
-        {route.v === "settings" && <SettingsView />}
+        {route.v === "settings" && <SettingsView data={data} />}
       </main>
       {search && <Search data={data} onClose={() => setSearch(false)} />}
       <Toasts />

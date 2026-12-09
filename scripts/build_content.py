@@ -104,6 +104,7 @@ def algorithmic_to_tex(body):
             if rest.startswith("{"):
                 a, j = braced(rest, 0); args.append(a); rest = rest[j:]
         rest = replace_cmd(rest.strip(), "Comment", lambda c: f"\\quad\\textit{{▷ {c}}}")
+        rest = replace_cmd(rest, "Call", lambda fn, a: f"\\text{{{fn}}}({a})", nargs=2)
         if cmd in ("EndFor", "EndWhile", "EndIf", "EndLoop", "EndFunction", "EndProcedure", "Until"):
             depth = max(0, depth - 1)
         if cmd in ("ElsIf", "Else"):
@@ -136,6 +137,7 @@ def xltabular_to_tabular(s):
         return "\\begin{tabular}{" + "l" * n + "}"
     s = re.sub(r"\\begin\{xltabular\}\{[^}]*\}\{((?:[^{}]|\{[^{}]*\})*)\}", fix, s)
     s = s.replace("\\end{xltabular}", "\\end{tabular}")
+    s = re.sub(r"\\endfirsthead.*?\\endhead", "", s, flags=re.S)
     return re.sub(r"\\end(first)?head|\\endlastfoot|\\endfoot", "", s)
 
 
@@ -161,7 +163,8 @@ def preprocess(t, figs_out, cfg):
 
     def code(m):
         opts, body = m[1] or "", m[2]
-        kind = "python" if "commandchars" in opts else ("output" if "scriptsize" in opts else "text")
+        looks_py = "scriptsize" not in opts and bool(re.search(r"^(?:import |from \S+ import |def |class |torch\.|#|\"\"\")", body.lstrip(), re.M))
+        kind = "python" if ("commandchars" in opts or looks_py) else ("output" if "scriptsize" in opts else "text")
         t.codes.append((kind, decode_pygments(body) if "commandchars=\\\\" in opts else body))
         return f"\n\nXXCODE{len(t.codes) - 1}XX\n\n"
     s = re.sub(r"\\begin\{Verbatim\}(\[[^\n]*\])?\n(.*?)\\end\{Verbatim\}", code, s, flags=re.S)
@@ -247,6 +250,7 @@ def postprocess(t, h):
     h = re.sub(r"<p>XXCODE(\d+)XX</p>", code, h)
     h = re.sub(r"<p>XXFIG(\w+)XX</p>", lambda m: f'<figure class="tikz"><img src="figs/{t.book}/{m[1]}.svg" '
                f'alt="diagram" loading="lazy"></figure>', h)
+    h = re.sub(r"<p>XXIND\d+XX</p>", "", h)
     h = re.sub(r"XXIND(\d+)XX ?", "", h)
     h = re.sub(r"XX(CODE\d+|FIG\w+|BOXCLOSE|ALGOSTART|ALGOEND)XX", "", h)     # stray markers inside lists/tables
     t.html = h

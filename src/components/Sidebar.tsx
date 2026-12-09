@@ -2,13 +2,13 @@
 //   brand + streak · search · nav · path switcher · path card (progress ring + continue) · book tabs · parts → topic timeline
 import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import { PATHS, pathOf, pathTopicIds, type Data } from "../lib/data";
-import { liveStreak, setPath, useStore } from "../lib/store";
+import { liveStreak, setPath, getMuddyItems, useStore } from "../lib/store";
 import { Icon, Logo, Ring, StatusDot, type IconName } from "./Icon";
 import { MOD } from "../lib/platform";
 import { go, type Route } from "../App";
 
 const NAV: [Route, IconName, string][] = [
-  [{ v: "home" }, "home", "Home"], [{ v: "notes" }, "notes", "Notes"], [{ v: "play" }, "flask", "Playground"],
+  [{ v: "home" }, "home", "Home"], [{ v: "notes" }, "notes", "Notes"], [{ v: "review" }, "repeat", "Review"], [{ v: "play" }, "flask", "Playground"],
   [{ v: "notebooks" }, "notebook", "Notebooks"], [{ v: "draw" }, "pen", "Diagrams"], [{ v: "videos" }, "film", "Videos"],
   [{ v: "plan" }, "calendar", "Plan"], [{ v: "settings" }, "sliders", "Settings"],
 ];
@@ -40,6 +40,14 @@ export function Sidebar({ data, route, onSearch }: { data: Data; route: Route; o
   const nextId = last && !s.done[last] ? last : ids.find((id) => !s.done[id]) ?? ids[0];
   const next = nextId ? data.topics.get(nextId) : undefined;
   const streak = liveStreak(s);
+  const dueCount = useMemo(() => {
+    const now = Date.now();
+    return data.order.filter((tid) => {
+      const hasMuddy = getMuddyItems(s, tid).some((m) => !m.resolved);
+      const studied = !!s.notes[tid]?.trim() || !!s.done[tid] || hasMuddy;
+      return studied && (hasMuddy || (s.srs?.[tid]?.dueAt ?? 0) <= now);
+    }).length;
+  }, [data.order, s.notes, s.done, s.muddy, s.muddyList, s.srs]);
   const accent = { "--path": "var(--accent)" } as CSSProperties;
 
   return (
@@ -61,6 +69,7 @@ export function Sidebar({ data, route, onSearch }: { data: Data; route: Route; o
         {NAV.map(([r, ic, label]) => (
           <button key={label} className={`nav ${route.v === r.v ? "on" : ""}`} onClick={() => go(r)}>
             <Icon name={ic} size={16} /><span className="grow">{label}</span>
+            {r.v === "review" && dueCount > 0 && <span className="pill">{dueCount}</span>}
           </button>
         ))}
       </nav>

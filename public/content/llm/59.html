@@ -20,7 +20,7 @@
 <p><strong>Step 5.</strong> <strong>Getting one:</strong> Sinkhorn–Knopp. Start from <span class="math inline">\(M=e^{\tilde B}\)</span> (positive), alternately divide by column sums and row sums. V4 runs 20 iterations (<code>hc_sinkhorn_iters: 20</code>); the check below reaches row and column sums of 1 and <span class="math inline">\(\|M\|_2=1.000\)</span>.</p>
 <p><strong>Step 6.</strong> <strong>Attention residuals</strong> (Kimi K3) take a different route along depth: each layer computes a softmax-weighted average over the outputs of earlier layers, <span class="math inline">\(h_l=\sum_{i&lt;l}\alpha_{i\to l}v_i\)</span>, with weights from a learned per-layer query, done over 8 blocks of 12 layers to keep memory <span class="math inline">\(O(ND)\)</span> instead of <span class="math inline">\(O(LD)\)</span>.</p>
 </div>
-<pre class="code text"><code class="language-plaintext">import torch
+<pre class="code python"><code class="language-python">import torch
 
 M = torch.exp(torch.randn(4, 4, dtype=torch.float64))   # positive start
 for _ in range(20):                                      # Sinkhorn-Knopp
@@ -38,7 +38,7 @@ print(M.sum(1), M.sum(0), torch.linalg.matrix_norm(M, 2))  # ~1s, spectral norm 
 <p><strong>Step 4.</strong> Update: <span class="math inline">\(W\gets W(1-\eta\lambda)-\eta\gamma\sqrt{\max(n,m)}\,O\)</span>. The <span class="math inline">\(\sqrt{\max(n,m)}\)</span> factor matches AdamW’s typical update size, so learning rates transfer.</p>
 <p><strong>Step 5.</strong> <strong>QK-clip</strong> (Kimi K2’s MuonClip): if a head’s max logit <span class="math inline">\(S_{\max}\)</span> exceeds <span class="math inline">\(\tau\)</span>, rescale <span class="math inline">\(W_Q\gets W_Q\sqrt{\tau/S_{\max}}\)</span> and <span class="math inline">\(W_K\gets W_K\sqrt{\tau/S_{\max}}\)</span>. The logit <span class="math inline">\(q^\top k\)</span> scales by exactly <span class="math inline">\(\tau/S_{\max}\)</span>. DeepSeek-V4 says it doesn’t need this because QK-norm already bounds logits.</p>
 </div>
-<pre class="code text"><code class="language-plaintext">import torch
+<pre class="code python"><code class="language-python">import torch
 
 G = torch.randn(64, 32, dtype=torch.float64)
 X = G / G.norm()

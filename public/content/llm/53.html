@@ -19,7 +19,7 @@
 <p><strong>Step 4.</strong> After the last block, <span class="math inline">\(o=a/\ell\)</span>, exactly the softmax result (checked numerically below to <span class="math inline">\(10^{-16}\)</span>).</p>
 <p><strong>Step 5.</strong> Blocks fit in fast on-chip SRAM, so the <span class="math inline">\(T^2\)</span> scores never touch slow HBM. Backward stores only <span class="math inline">\(m\)</span> and <span class="math inline">\(\ell\)</span> per row and recomputes scores, trading cheap FLOPs for expensive memory traffic.</p>
 </div>
-<pre class="code text"><code class="language-plaintext">import math
+<pre class="code python"><code class="language-python">import math
 import torch
 
 s, v = torch.randn(37, dtype=torch.float64), torch.randn(37, 4, dtype=torch.float64)

@@ -1,3 +1,4 @@
+mod ai;
 mod calendar;
 mod marimo;
 mod notebooks;
@@ -5,6 +6,7 @@ mod nudges;
 pub mod platform;
 mod pyenv;
 mod runner;
+mod storage;
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -163,6 +165,12 @@ pub fn run() {
             notebooks::reveal_notebooks,
             pyenv::check_python,
             pyenv::setup_python,
+            storage::load_disk_state,
+            storage::save_disk_state,
+            storage::reset_disk_state,
+            storage::storage_info,
+            storage::reveal_notes,
+            ai::ai_complete,
         ])
         .setup(move |app| {
             let open = MenuItem::with_id(app, "open", "Open Study Quest", true, None::<&str>)?;

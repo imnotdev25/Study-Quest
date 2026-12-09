@@ -2,7 +2,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { PATHS, pathTopicIds, type Data } from "../lib/data";
 import { ics } from "../lib/render";
-import { dayKey, getState, replaceState, resetState, setState, toast, useStore, type Plan } from "../lib/store";
+import { dayKey, getConnections, getMuddyItems, getState, replaceState, resetState, setState, toast, useStore, type AiConfig, type Plan } from "../lib/store";
+import { getStorageInfo, resetDisk, revealNotesFolder, saveDiskNow, type StorageInfo } from "../lib/diskSync";
 import { confirmDialog } from "../components/Dialog";
 import { addCalendarEvent, call, deleteCalendarEvent, inTauri } from "../lib/tauri";
 import { isMac, TRAY } from "../lib/platform";
@@ -156,10 +157,46 @@ export function PlanView({ data }: { data: Data }) {
   );
 }
 
-export function SettingsView() {
+const AI_PRESETS: AiConfig[] = [
+  { kind: "openai", name: "Ollama (Local)", baseUrl: "http://localhost:11434/v1", model: "llama3.2", apiKey: "" },
+  { kind: "openai", name: "OpenAI", baseUrl: "https://api.openai.com/v1", model: "gpt-4o-mini", apiKey: "" },
+  { kind: "anthropic", name: "Anthropic", baseUrl: "https://api.anthropic.com", model: "claude-3-5-haiku-latest", apiKey: "" },
+  { kind: "openai", name: "OpenRouter", baseUrl: "https://openrouter.ai/api/v1", model: "anthropic/claude-3.5-sonnet", apiKey: "" },
+  { kind: "openai", name: "Groq", baseUrl: "https://api.groq.com/openai/v1", model: "llama-3.3-70b-versatile", apiKey: "" },
+  { kind: "openai", name: "Custom OpenAI", baseUrl: "http://127.0.0.1:8000/v1", model: "", apiKey: "" },
+  { kind: "anthropic", name: "Custom Anthropic", baseUrl: "https://api.anthropic.com", model: "", apiKey: "" },
+];
+
+export function SettingsView({ data }: { data: Data }) {
   const s = useStore();
+  const [disk, setDisk] = useState<StorageInfo | null>(null);
+  const [showKey, setShowKey] = useState(false);
+  const [aiStatus, setAiStatus] = useState("");
+  const [aiTesting, setAiTesting] = useState(false);
+  useEffect(() => { getStorageInfo().then(setDisk).catch(() => {}); }, []);
   const set = <K extends keyof typeof s.settings>(k: K, v: (typeof s.settings)[K]) =>
     setState((x) => ({ ...x, settings: { ...x.settings, [k]: v } }));
+  const setAi = (patch: Partial<AiConfig>) =>
+    set("ai", { ...s.settings.ai, ...patch });
+  const testAi = async () => {
+    if (aiTesting) return;
+    setAiTesting(true); setAiStatus("");
+    try {
+      const reply = await call<string>("ai_complete", {
+        kind: s.settings.ai.kind,
+        baseUrl: s.settings.ai.baseUrl,
+        model: s.settings.ai.model,
+        apiKey: s.settings.ai.apiKey ?? "",
+        system: "Reply briefly.",
+        prompt: "Reply with: Study Quest AI connected!",
+      });
+      setAiStatus(`✅ ${reply.slice(0, 140)}`);
+    } catch (e) {
+      setAiStatus(`❌ ${String(e)}`);
+    } finally {
+      setAiTesting(false);
+    }
+  };
   const exportJson = async () => {
     const text = JSON.stringify(getState(), null, 1);
     if (!inTauri()) {
@@ -175,17 +212,28 @@ export function SettingsView() {
   };
   const importJson = async (f: File) => {
     try {
-      const data = JSON.parse(await f.text());
-      if (typeof data !== "object" || data === null || typeof data.xp !== "number") throw new Error("not a Study Quest progress file");
+      const imported = JSON.parse(await f.text());
+      if (typeof imported !== "object" || imported === null || typeof imported.xp !== "number") throw new Error("not a Study Quest progress file");
       if (!(await confirmDialog("Import this progress file?", "It replaces your current XP, streak and notes.", { ok: "Import" }))) return;
-      replaceState(data);
-      toast({ kind: "info", title: "Progress imported", body: `${data.xp} XP, ${Object.keys(data.done ?? {}).length} topics done` });
+      replaceState(imported);
+      const info = await saveDiskNow(getState(), data);
+      if (info) setDisk(info);
+      toast({ kind: "info", title: "Progress imported", body: `${imported.xp} XP, ${Object.keys(imported.done ?? {}).length} topics done` });
     } catch (e) { toast({ kind: "error", title: "Import failed", body: String(e) }); }
+  };
+  const syncNow = async () => {
+    try {
+      const info = await saveDiskNow(getState(), data);
+      if (info) setDisk(info);
+      toast({ kind: "info", title: "💾 Synced to disk", body: info ? `${info.noteCount} Markdown note(s) in ${info.notesDir}` : "Synced" });
+    } catch (e) { toast({ kind: "error", title: "Sync failed", body: String(e) }); }
   };
   const reset = async () => {
     if (!(await confirmDialog("Reset everything?", "This deletes all XP, streaks, notes and exercise progress. Export first if you might want it back.",
                               { ok: "Delete my progress", danger: true }))) return;
     resetState();
+    await resetDisk().catch(() => {});
+    getStorageInfo().then(setDisk).catch(() => {});
     toast({ kind: "info", title: "Fresh start", body: "Progress cleared. Byte is ready when you are." });
   };
   const hours = Array.from({ length: 24 }, (_, h) => h);
@@ -250,12 +298,76 @@ export function SettingsView() {
       </section>
       )}
       <section className="card">
+        <h2>✨ AI Feedback (Feynman Check)</h2>
+        <p className="muted small">
+          Connect any Anthropic-compatible or OpenAI-compatible provider (OpenAI, Anthropic, Ollama, OpenRouter, Groq, vLLM, LM Studio…)
+          to critique your explanations in <b>Explain it back</b>. Stored locally only.
+        </p>
+        <div className="row wrap" style={{ marginBottom: 8 }}>
+          {AI_PRESETS.map((p) => (
+            <button
+              key={p.name}
+              type="button"
+              className={`chip ${s.settings.ai.name === p.name ? "on" : ""}`}
+              onClick={() => setAi({ ...p, apiKey: s.settings.ai.apiKey && s.settings.ai.kind === p.kind && s.settings.ai.baseUrl === p.baseUrl ? s.settings.ai.apiKey : p.apiKey })}
+            >
+              {p.name}
+            </button>
+          ))}
+        </div>
+        <label>Protocol
+          <div className="seg">
+            <button type="button" className={s.settings.ai.kind === "openai" ? "on" : ""} onClick={() => setAi({ kind: "openai" })}>
+              OpenAI-compatible (/chat/completions)
+            </button>
+            <button type="button" className={s.settings.ai.kind === "anthropic" ? "on" : ""} onClick={() => setAi({ kind: "anthropic" })}>
+              Anthropic-compatible (/v1/messages)
+            </button>
+          </div>
+        </label>
+        <label>Provider label <input value={s.settings.ai.name} placeholder="My Provider" onChange={(e) => setAi({ name: e.target.value })} /></label>
+        <label>Base URL <input value={s.settings.ai.baseUrl} placeholder="https://api.openai.com/v1" onChange={(e) => setAi({ baseUrl: e.target.value })} /></label>
+        <label>Model <input value={s.settings.ai.model} placeholder={s.settings.ai.kind === "anthropic" ? "claude-3-5-haiku-latest" : "gpt-4o-mini"} onChange={(e) => setAi({ model: e.target.value })} /></label>
+        <label>API key (optional for local Ollama/vLLM)
+          <div className="row">
+            <input
+              className="grow"
+              type={showKey ? "text" : "password"}
+              value={s.settings.ai.apiKey}
+              placeholder={s.settings.ai.kind === "anthropic" ? "sk-ant-…" : "sk-… (leave empty for local)"}
+              onChange={(e) => setAi({ apiKey: e.target.value })}
+            />
+            <button type="button" onClick={() => setShowKey(!showKey)}>{showKey ? "Hide" : "Show"}</button>
+          </div>
+        </label>
+        <div className="row">
+          <button type="button" onClick={testAi} disabled={aiTesting || !inTauri()}>
+            {aiTesting ? "Testing…" : "✨ Test connection"}
+          </button>
+          {!inTauri() && <span className="muted small">Requires desktop app (`pnpm tauri dev`).</span>}
+          {aiStatus && <span className="small">{aiStatus}</span>}
+        </div>
+      </section>
+      <section className="card">
         <h2>🐍 Python</h2>
         <PythonSettings python={s.settings.python} setPython={(v) => set("python", v)} />
       </section>
       <section className="card">
-        <h2>Progress</h2>
+        <h2>Progress &amp; Disk Sync</h2>
+        {inTauri() && (
+          <div className="py-now" style={{ marginBottom: 12 }}>
+            <span className="small muted">
+              Auto-mirrors progress &amp; Obsidian-ready Markdown notes to disk
+              {disk ? ` · ${disk.noteCount} note(s)` : ""}
+              {disk?.lastSavedMs ? ` · last saved ${new Date(disk.lastSavedMs).toLocaleTimeString()}` : ""}
+            </span>
+            {disk && <code>{disk.notesDir}</code>}
+            {disk && <code>{disk.stateFile}</code>}
+          </div>
+        )}
         <div className="row">
+          {inTauri() && <button onClick={syncNow}>🔄 Sync now</button>}
+          {inTauri() && <button onClick={() => revealNotesFolder().catch(() => {})}>📂 Open notes folder</button>}
           <button onClick={exportJson}>Export progress</button>
           <label className="button">Import<input type="file" accept="application/json,.json" hidden onChange={(e) => {
             const f = e.target.files?.[0];
@@ -286,7 +398,10 @@ export function Search({ data, onClose }: { data: Data; onClose: () => void }) {
       const tp = data.topics.get(id)!, tl = tp.title.toLowerCase();
       const sc = score(`${tl} ${tp.heads.join(" ").toLowerCase()} ${tp.search}`, tl);
       if (sc) out.push({ sc: sc + 0.5, label: tp.title, sub: `${data.books.find((b) => b.id === tp.book)?.icon} ${tp.part}`, route: { v: "topic", id } });
-      const noteText = `${st.notes[id] ?? ""} ${st.guesses[id] ?? ""} ${st.links[id] ?? ""} ${st.muddy[id]?.text ?? ""}`.toLowerCase();
+      const conns = getConnections(st, id).map((c) => c.text).join(" ");
+      const muds = getMuddyItems(st, id).map((m) => m.text).join(" ");
+      const hls = (st.highlights?.[id] ?? []).map((h) => h.text).join(" ");
+      const noteText = `${st.notes[id] ?? ""} ${st.guesses[id] ?? ""} ${conns} ${muds} ${hls}`.toLowerCase();
       if (noteText.trim() && words.every((w) => noteText.includes(w))) {
         out.push({ sc: 1.8, label: `✍️ Note: ${tp.title}`, sub: "Your concept notes", route: { v: "notes", id } });
       }

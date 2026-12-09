@@ -1,35 +1,45 @@
-// Concept writing hub: browse, filter, search, edit (Markdown + KaTeX) and export all your concept notes.
+// Concept writing hub: browse, filter, search, edit (Markdown + KaTeX), visualize connections,
+// and export all your concept notes.
 import { useEffect, useMemo, useState } from "react";
 import { topicHtml, type Data, type Topic } from "../lib/data";
-import { dayKey, toast, useStore } from "../lib/store";
+import { dayKey, getConnections, getMuddyItems, toast, useStore } from "../lib/store";
+import { revealNotesFolder } from "../lib/diskSync";
 import { call, inTauri } from "../lib/tauri";
 import { AfterRead, WarmUp } from "../components/ActiveLearning";
+import { ConceptGraph } from "../components/ConceptGraph";
 import { go } from "../App";
 
-type Filter = "written" | "explain" | "guess" | "connect" | "muddy" | "unwritten";
+type Filter = "written" | "explain" | "guess" | "connect" | "muddy" | "highlights" | "unwritten";
 
 export function Notes({ data, id }: { data: Data; id?: string }) {
   const s = useStore();
   const [filter, setFilter] = useState<Filter>("written");
   const [bookFilter, setBookFilter] = useState("all");
+  const [viewMode, setViewMode] = useState<"editor" | "graph">("editor");
   const [q, setQ] = useState("");
   const [html, setHtml] = useState("");
 
-  const hasAny = (tid: string) =>
-    !!(s.notes[tid]?.trim() || s.guesses[tid]?.trim() || s.links[tid]?.trim() || s.muddy[tid]?.text?.trim());
+  const hasAny = (tid: string) => !!(
+    s.notes[tid]?.trim() ||
+    s.guesses[tid]?.trim() ||
+    getConnections(s, tid).length ||
+    getMuddyItems(s, tid).length ||
+    (s.highlights?.[tid]?.length ?? 0) > 0
+  );
 
   const counts = useMemo(() => {
-    let written = 0, explain = 0, guess = 0, connect = 0, muddy = 0, unwritten = 0;
+    let written = 0, explain = 0, guess = 0, connect = 0, muddy = 0, highlights = 0, unwritten = 0;
     for (const tid of data.order) {
       if (hasAny(tid)) written++;
       if (s.notes[tid]?.trim()) explain++;
       if (s.guesses[tid]?.trim()) guess++;
-      if (s.links[tid]?.trim()) connect++;
-      if (s.muddy[tid]?.text?.trim() && !s.muddy[tid].resolved) muddy++;
+      if (getConnections(s, tid).length) connect++;
+      if (getMuddyItems(s, tid).some((m) => !m.resolved)) muddy++;
+      if ((s.highlights?.[tid]?.length ?? 0) > 0) highlights++;
       if (s.done[tid] && !s.notes[tid]?.trim()) unwritten++;
     }
-    return { written, explain, guess, connect, muddy, unwritten };
-  }, [data.order, s.notes, s.guesses, s.links, s.muddy, s.done]);
+    return { written, explain, guess, connect, muddy, highlights, unwritten };
+  }, [data.order, s.notes, s.guesses, s.links, s.linkTargets, s.connections, s.muddy, s.muddyList, s.highlights, s.done]);
 
   const list = useMemo(() => {
     const term = q.trim().toLowerCase();
@@ -37,8 +47,9 @@ export function Notes({ data, id }: { data: Data; id?: string }) {
       if (filter === "written") return hasAny(tid);
       if (filter === "explain") return !!s.notes[tid]?.trim();
       if (filter === "guess") return !!s.guesses[tid]?.trim();
-      if (filter === "connect") return !!s.links[tid]?.trim();
-      if (filter === "muddy") return !!(s.muddy[tid]?.text?.trim() && !s.muddy[tid].resolved);
+      if (filter === "connect") return getConnections(s, tid).length > 0;
+      if (filter === "muddy") return getMuddyItems(s, tid).some((m) => !m.resolved);
+      if (filter === "highlights") return (s.highlights?.[tid]?.length ?? 0) > 0;
       return !!s.done[tid] && !s.notes[tid]?.trim();
     };
     const items: Topic[] = [];
@@ -47,13 +58,16 @@ export function Notes({ data, id }: { data: Data; id?: string }) {
       if (bookFilter !== "all" && t.book !== bookFilter) continue;
       if (!matchesFilter(tid)) continue;
       if (term) {
-        const hay = `${t.title} ${t.part} ${s.notes[tid] ?? ""} ${s.guesses[tid] ?? ""} ${s.links[tid] ?? ""} ${s.muddy[tid]?.text ?? ""}`.toLowerCase();
+        const conns = getConnections(s, tid).map((c) => c.text).join(" ");
+        const muds = getMuddyItems(s, tid).map((m) => m.text).join(" ");
+        const hls = (s.highlights?.[tid] ?? []).map((h) => h.text).join(" ");
+        const hay = `${t.title} ${t.part} ${s.notes[tid] ?? ""} ${s.guesses[tid] ?? ""} ${conns} ${muds} ${hls}`.toLowerCase();
         if (!hay.includes(term)) continue;
       }
       items.push(t);
     }
     return items.sort((a, b) => (s.noteUpdated?.[b.id] ?? 0) - (s.noteUpdated?.[a.id] ?? 0));
-  }, [data, filter, bookFilter, q, s.notes, s.guesses, s.links, s.muddy, s.done, s.noteUpdated]);
+  }, [data, filter, bookFilter, q, s.notes, s.guesses, s.links, s.linkTargets, s.connections, s.muddy, s.muddyList, s.highlights, s.done, s.noteUpdated]);
 
   const selectedId = (id && data.topics.has(id) ? id : undefined) ?? list[0]?.id;
   const topic = selectedId ? data.topics.get(selectedId) : undefined;
@@ -83,12 +97,25 @@ export function Notes({ data, id }: { data: Data; id?: string }) {
       lines.push(`### ${t.title}`, ``);
       if (s.guesses[tid]?.trim()) lines.push(`**Prediction before reading**`, ``, s.guesses[tid].trim(), ``);
       if (s.notes[tid]?.trim()) lines.push(`**Explanation in my own words**`, ``, s.notes[tid].trim(), ``);
-      if (s.links[tid]?.trim()) {
-        const tgt = s.linkTargets?.[tid] ? data.topics.get(s.linkTargets[tid])?.title : "";
-        lines.push(`**Connection${tgt ? ` (to ${tgt})` : ""}**`, ``, s.links[tid].trim(), ``);
+      const conns = getConnections(s, tid);
+      if (conns.length) {
+        lines.push(`**Connections**`, ``);
+        for (const c of conns) {
+          const tgt = c.to ? data.topics.get(c.to)?.title : "";
+          lines.push(`- ${tgt ? `**${tgt}**: ` : ""}${c.text.trim() || "(linked)"}`);
+        }
+        lines.push(``);
       }
-      if (s.muddy[tid]?.text?.trim()) {
-        lines.push(`**What's unclear${s.muddy[tid].resolved ? " (resolved)" : ""}**`, ``, s.muddy[tid].text.trim(), ``);
+      const muds = getMuddyItems(s, tid);
+      if (muds.length) {
+        lines.push(`**What's unclear**`, ``);
+        for (const m of muds) lines.push(`- [${m.resolved ? "x" : " "}] ${m.text.trim()}`);
+        lines.push(``);
+      }
+      const hls = s.highlights?.[tid] ?? [];
+      if (hls.length) {
+        lines.push(`**Highlights**`, ``);
+        for (const h of hls) lines.push(`> ${h.text.trim()}`, ``);
       }
     }
     const md = lines.join("\n");
@@ -113,9 +140,17 @@ export function Notes({ data, id }: { data: Data; id?: string }) {
   return (
     <div className="notes-view">
       <aside className="notes-list">
-        <div className="row" style={{ padding: "0 6px 8px" }}>
+        <div className="row" style={{ padding: "0 6px 6px" }}>
           <b className="grow">✍️ Concept Notes</b>
-          <button type="button" className="chip" onClick={exportMarkdown} title="Export all concept notes as Markdown">Export .md</button>
+          {inTauri() && (
+            <button type="button" className="chip" onClick={() => revealNotesFolder().catch(() => {})} title="Open ~/.study-quest/notes in file manager">📂</button>
+          )}
+          <button type="button" className="chip" onClick={exportMarkdown} title="Export all concept notes as Markdown">Export</button>
+        </div>
+
+        <div className="seg small-seg" style={{ width: "100%" }}>
+          <button type="button" className={viewMode === "editor" ? "on grow" : "grow"} onClick={() => setViewMode("editor")}>✍️ Editor</button>
+          <button type="button" className={viewMode === "graph" ? "on grow" : "grow"} onClick={() => setViewMode("graph")}>🕸️ Graph</button>
         </div>
 
         <input
@@ -129,10 +164,11 @@ export function Notes({ data, id }: { data: Data; id?: string }) {
         <div className="notes-filters">
           {([
             ["written", `All (${counts.written})`],
-            ["explain", `✍️ Explained (${counts.explain})`],
-            ["guess", `🔮 Guessed (${counts.guess})`],
-            ["connect", `🔗 Linked (${counts.connect})`],
-            ["muddy", `🌫️ Unclear (${counts.muddy})`],
+            ["explain", `✍️ (${counts.explain})`],
+            ["guess", `🔮 (${counts.guess})`],
+            ["connect", `🔗 (${counts.connect})`],
+            ["muddy", `🌫️ (${counts.muddy})`],
+            ["highlights", `🖍️ (${counts.highlights})`],
             ["unwritten", `📝 Needs notes (${counts.unwritten})`],
           ] as [Filter, string][]).map(([k, label]) => (
             <button key={k} type="button" className={`chip ${filter === k ? "on" : ""}`} onClick={() => setFilter(k)}>{label}</button>
@@ -147,18 +183,20 @@ export function Notes({ data, id }: { data: Data; id?: string }) {
         <div className="notes-items">
           {list.map((t) => {
             const b = data.books.find((x) => x.id === t.book)!;
+            const muds = getMuddyItems(s, t.id);
             const flags = [
               s.notes[t.id]?.trim() ? "✍️" : "",
               s.guesses[t.id]?.trim() ? "🔮" : "",
-              s.links[t.id]?.trim() ? "🔗" : "",
-              s.muddy[t.id]?.text?.trim() ? (s.muddy[t.id].resolved ? "✅" : "🌫️") : "",
+              getConnections(s, t.id).length ? "🔗" : "",
+              muds.length ? (muds.some((m) => !m.resolved) ? "🌫️" : "✅") : "",
+              (s.highlights?.[t.id]?.length ?? 0) > 0 ? "🖍️" : "",
             ].filter(Boolean).join(" ");
             return (
               <button
                 key={t.id}
                 type="button"
                 className={`note-item ${t.id === selectedId ? "on" : ""}`}
-                onClick={() => go({ v: "notes", id: t.id })}
+                onClick={() => { setViewMode("editor"); go({ v: "notes", id: t.id }); }}
               >
                 <div className="row" style={{ width: "100%" }}>
                   <span>{b.icon}</span>
@@ -180,7 +218,13 @@ export function Notes({ data, id }: { data: Data; id?: string }) {
       </aside>
 
       <section className="notes-main">
-        {topic && book ? (
+        {viewMode === "graph" ? (
+          <div className="notes-doc">
+            <h1 style={{ margin: "4px 0 8px" }}>🕸️ Concept Knowledge Graph</h1>
+            <p className="muted small">Nodes are topics you've written on; arrows show your <b>Connect it</b> links across books.</p>
+            <ConceptGraph data={data} />
+          </div>
+        ) : topic && book ? (
           <div className="notes-doc">
             <div className="row">
               <div className="grow">
@@ -196,8 +240,8 @@ export function Notes({ data, id }: { data: Data; id?: string }) {
           <div className="notes-empty">
             <h2>✍️ Explain concepts in your own words</h2>
             <p className="muted">
-              Every prediction, Feynman explanation, cross-topic link, and muddy point you write lives here — with Markdown and
-              <code>$math$</code> preview, key-concept coverage checks, and one-click Markdown export.
+              Every prediction, Feynman explanation, cross-topic link, highlight, and muddy point you write lives here — with Markdown and
+              <code>$math$</code> preview, key-concept coverage checks, AI accuracy feedback, and Obsidian-ready Markdown sync.
             </p>
             <h3>Pick a concept to write about</h3>
             <div className="card">

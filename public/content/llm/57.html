@@ -22,7 +22,7 @@
 <p><strong>Step 5.</strong> <strong>Gated DeltaNet</strong> (used in Qwen3-Next and the Qwen3.8 “Next” line) adds a scalar decay: <span class="math inline">\(S_t=\alpha_t(I-\beta_tk_tk_t^\top)S_{t-1}+\beta_tk_tv_t^\top\)</span>.</p>
 <p><strong>Step 6.</strong> <strong>Kimi Delta Attention</strong> (Kimi Linear, then Kimi K3) makes the decay <em>per channel</em>: <span class="math inline">\(S_t=(I-\beta_tk_tk_t^\top)\operatorname{Diag}(\alpha_t)S_{t-1}+\beta_tk_tv_t^\top\)</span>, <span class="math inline">\(\alpha_t\in(0,1)^{d_k}\)</span>. In K3 the decay is bounded below: <span class="math inline">\(g=g_{\min}\sigma(e^{A_h}z)\)</span>, <span class="math inline">\(\alpha=e^g\in(e^{-5},1)\)</span>, so a 16-token chunk’s cumulative decay stays within BF16 range and the kernel can use tensor cores.</p>
 </div>
-<pre class="code text"><code class="language-plaintext">import torch
+<pre class="code python"><code class="language-python">import torch
 
 torch.manual_seed(0)
 T, d = 10, 4

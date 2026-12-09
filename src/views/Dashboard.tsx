@@ -1,7 +1,7 @@
 // Home: greeting, streak, today's quest, progress per book, a 12-week heatmap and badges.
 import type { Data } from "../lib/data";
 import { PATHS, pathTopicIds } from "../lib/data";
-import { BADGES, dayKey, level, liveStreak, setPath, useStore } from "../lib/store";
+import { BADGES, dayKey, getMuddyItems, level, liveStreak, setPath, useStore } from "../lib/store";
 import { Icon, Ring } from "../components/Icon";
 import { Activity } from "../components/Activity";
 import { go } from "../App";
@@ -38,6 +38,9 @@ export function Dashboard({ data }: { data: Data }) {
     const open = pathIds.filter((id) => !s.done[id]);
     go({ v: "topic", id: open[Math.floor(Math.random() * open.length)] ?? data.order[0] });
   };
+  const openMuddies = data.order.flatMap((tid) =>
+    getMuddyItems(s, tid).filter((m) => !m.resolved).map((m) => ({ tid, m })),
+  );
   const name = s.settings.name ? `, ${s.settings.name}` : "";
 
   return (
@@ -80,6 +83,7 @@ export function Dashboard({ data }: { data: Data }) {
             <button onClick={() => go({ v: "notes" })} title="Review or write concept notes">
               ✍️ Notes ({Object.values(s.notes).filter((n) => n.trim()).length})
             </button>
+            <button onClick={() => go({ v: "review" })} title="Spaced repetition review">🔁 Review</button>
             <button onClick={randomTopic} title="Pick a random unfinished topic">🎲 I'm bored</button>
           </div>
         </div>
@@ -104,11 +108,11 @@ export function Dashboard({ data }: { data: Data }) {
         </div>
       </section>
 
-      {Object.entries(s.muddy).some(([, m]) => m.text && !m.resolved) && (
+      {openMuddies.length > 0 && (
         <section className="card">
           <h2>🌫️ Still unclear <small className="muted">your muddiest points</small></h2>
-          {Object.entries(s.muddy).filter(([, m]) => m.text && !m.resolved).slice(0, 5).map(([tid, m]) => (
-            <button key={tid} className="quest" onClick={() => go({ v: "topic", id: tid })}>
+          {openMuddies.slice(0, 6).map(({ tid, m }) => (
+            <button key={`${tid}-${m.id}`} className="quest" onClick={() => go({ v: "topic", id: tid })}>
               <span>❓</span><span className="grow">{m.text}</span><small className="muted">{data.topics.get(tid)?.title.slice(0, 30)}</small>
             </button>
           ))}
